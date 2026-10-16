@@ -1,13 +1,14 @@
-# Déploiement du VPS : ce fichier est copié dans /opt/bondiz sur le serveur,
-# à côté d'un fichier .env contenant les secrets de production.
+# Copié dans /opt/bondiz par le workflow de déploiement, sur le serveur de
+# préprod comme de production, à côté du .env qui contient les secrets.
+# Le workflow y inscrit aussi STRAPI_IMAGE, l'image déployée.
 #
-#   docker compose -f docker-compose.prod.yml pull
-#   docker compose -f docker-compose.prod.yml up -d
+#   docker compose -f docker-compose.prod.yml ps
+#   docker compose -f docker-compose.prod.yml logs -f strapi
 
 services:
   strapi:
-    # Image construite et publiée par GitHub Actions.
-    # STRAPI_IMAGE permet de déployer une version précise (retour arrière).
+    # Image construite et publiée par GitHub Actions ; STRAPI_IMAGE (dans .env)
+    # fixe la version déployée. Sans elle, on prend la dernière de main.
     image: ${STRAPI_IMAGE:-ghcr.io/eugeneleveque/strapi-mydsu:latest}
     container_name: bondiz-api
     restart: unless-stopped

@@ -1,63 +1,59 @@
 name: Déploiement
 
-# Déclenchement manuel : onglet Actions → "Déploiement" → "Run workflow".
+# Après une CI verte : develop → préprod, main → production.
+# Le runner tourne sur le serveur cible (GitHub ne peut pas joindre son IP privée) :
+# label bondiz-preprod ou bondiz-prod.
+#
+# Manuel : Actions → Déploiement → Run workflow, en choisissant la branche
+# (develop ou main) et l'image (sha-<commit complet> pour revenir en arrière).
 on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main, develop]
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Étiquette de l'image à déployer (latest, ou sha-<commit> pour revenir en arrière)"
+        description: "Étiquette de l'image (latest, develop, ou sha-<commit> pour revenir en arrière)"
         required: true
         default: latest
 
 jobs:
   deploy:
-    name: Mise en production
-    runs-on: ubuntu-latest
-    environment: production
+    name: Mise en ligne (${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'préprod' }})
+    if: >-
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["main","develop"]'), github.ref_name)) ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, "${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'bondiz-prod' || 'bondiz-preprod' }}"]
+    environment: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'preprod' }}
+    concurrency:
+      group: deploiement-strapi-${{ github.event.workflow_run.head_branch || github.ref_name }}
+      cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Préparation de la clé SSH
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-
-          # La clé d'hôte est épinglée via un secret, relevé une fois sur un
-          # réseau de confiance. Un ssh-keyscan à chaque exécution reviendrait
-          # à faire confiance au premier serveur qui répond, et laisserait
-          # passer une interception.
-          if [ -z "${{ secrets.VPS_KNOWN_HOSTS }}" ]; then
-            echo "✗ Secret VPS_KNOWN_HOSTS manquant (voir deploy/README.md)."
-            exit 1
-          fi
-          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Envoi de la configuration Docker Compose
-        run: |
-          scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_PORT || 22 }}" \
-            docker-compose.prod.yml \
-            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/opt/bondiz/docker-compose.prod.yml"
+      - name: Mise à jour du fichier compose
+        run: cp docker-compose.prod.yml /opt/bondiz/docker-compose.prod.yml
 
       - name: Déploiement
+        working-directory: /opt/bondiz
+        env:
+          # L'image exacte du commit testé par la CI, pas une étiquette qui a pu bouger.
+          STRAPI_IMAGE: ghcr.io/${{ github.repository }}:${{ inputs.image_tag || format('sha-{0}', github.event.workflow_run.head_sha) }}
         run: |
-          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_PORT || 22 }}" \
-            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            "STRAPI_IMAGE=ghcr.io/${{ github.repository }}:${{ inputs.image_tag }} bash -s" <<'EOF'
-          set -euo pipefail
-          cd /opt/bondiz
-
           echo "→ Image déployée : $STRAPI_IMAGE"
-          export STRAPI_IMAGE
-
+          # Mémorisée dans .env : un « docker compose up » lancé à la main sur
+          # le serveur garde cette version au lieu de repartir sur latest.
+          sed -i '/^STRAPI_IMAGE=/d' .env
+          echo "STRAPI_IMAGE=$STRAPI_IMAGE" >> .env
           docker compose -f docker-compose.prod.yml pull
-          docker compose -f docker-compose.prod.yml up -d --remove-orphans
+          docker compose -f docker-compose.prod.yml up -d
 
-          # On attend que le conteneur se déclare en bonne santé.
           for i in $(seq 1 30); do
-            etat=$(docker inspect --format '{{.State.Health.Status}}' bondiz-api 2>/dev/null || echo "absent")
+            etat=$(docker inspect --format '{{.State.Health.Status}}' bondiz-api 2>/dev/null || echo absent)
             echo "   état : $etat"
             [ "$etat" = "healthy" ] && exit 0
             [ "$etat" = "unhealthy" ] && break
@@ -67,14 +63,7 @@ jobs:
           echo "✗ L'API ne répond pas. Journaux :"
           docker compose -f docker-compose.prod.yml logs --tail 50 strapi
           exit 1
-          EOF
 
-      - name: Vérification publique
-        run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' "${{ secrets.API_PUBLIC_URL }}/_health")
-          echo "GET /_health → $code"
-          [ "$code" = "204" ]
-
-      - name: Nettoyage de la clé
-        if: always()
-        run: rm -f ~/.ssh/deploy_key
+      - name: Nettoyage des anciennes images
+        if: success()
+        run: docker image prune -f
