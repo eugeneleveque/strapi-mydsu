@@ -64,6 +64,7 @@ const PERMISSIONS: Record<string, { managed: string[]; ensured: string[] }> = {
       ...crud('api::booking.booking', ['find', 'findOne', 'create', 'update', 'delete', 'leave']),
       'api::discover.discover.find',
       'api::discover.discover.pools',
+      'api::discover.discover.recompute',
       ...crud('api::conversation.conversation', ['find', 'findOne', 'messages', 'send', 'read']),
       ...crud('api::push-subscription.push-subscription', ['publicKey', 'subscribe', 'unsubscribe']),
       ...crud('api::profile-view.profile-view', ['find', 'record']),

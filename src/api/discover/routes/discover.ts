@@ -14,5 +14,10 @@ export default {
       path: '/discover/pools',
       handler: 'discover.pools',
     },
+    {
+      method: 'POST',
+      path: '/discover/recompute',
+      handler: 'discover.recompute',
+    },
   ],
 };
