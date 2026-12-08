@@ -1,7 +1,10 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const request = require('supertest');
 const { setupStrapi, stopStrapi, httpServer } = require('../helpers/strapi');
+const { PNG_FIXTURE } = require('../helpers/factories');
 
 const SECRET = 'secret-de-test-suffisamment-long-0123456789';
 const auth = { Authorization: `Bearer ${SECRET}` };
@@ -94,5 +97,24 @@ describe('partner-admin', () => {
 
     await create(partner()).expect(201);
     await create(partner({ email: 'BAR@test.fr' })).expect(400);
+  });
+
+  describe('media', () => {
+    const png = () => (Buffer.isBuffer(PNG_FIXTURE) ? PNG_FIXTURE : fs.readFileSync(path.resolve(PNG_FIXTURE)));
+    const send = (content, headers = auth) =>
+      request(httpServer()).post('/api/partner-admin/media').set(headers).attach('file', content, { filename: 'a.png', contentType: 'image/png' });
+
+    it('refuses calls without the secret', async () => {
+      await send(png(), {}).expect(401);
+    });
+
+    it('stores an article image and returns its URL', async () => {
+      const { body } = await send(png()).expect(201);
+      expect(body.data.url).toMatch(/\/uploads\/article_[0-9a-f]{12}_\w+\.png$/);
+    });
+
+    it('rejects a file that is not an image', async () => {
+      await send(Buffer.from('<html><script>alert(1)</script></html>')).expect(400);
+    });
   });
 });
