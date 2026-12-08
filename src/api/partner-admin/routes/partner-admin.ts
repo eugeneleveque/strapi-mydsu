@@ -2,7 +2,7 @@
  * partner-admin router
  *
  * Lets the blog admin list, create and (de)activate partners, and answer
- * their messages. Not part of the
+ * their messages, and upload article images. Not part of the
  * public API: every action checks the shared secret (src/utils/blog-auth.ts).
  */
 
@@ -16,5 +16,6 @@ export default {
     { method: 'GET', path: '/partner-admin/conversations', handler: 'partner-admin.conversations', config },
     { method: 'GET', path: '/partner-admin/partners/:id/messages', handler: 'partner-admin.findMessages', config },
     { method: 'POST', path: '/partner-admin/partners/:id/messages', handler: 'partner-admin.sendMessage', config },
+    { method: 'POST', path: '/partner-admin/media', handler: 'partner-admin.uploadMedia', config },
   ],
 };
